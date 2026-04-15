@@ -1,0 +1,27 @@
+# Credentials - NEVER commit
+config/credentials.md
+config/.env
+*.env
+
+# Data files (too large for git)
+data/**/*.parquet
+results/*.parquet
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+venv/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs (keep structure, not contents)
+logs/trade_logs/*.log
+logs/trade_logs/*.txt
+bot/production/logs/
+
+# IDE
+.vscode/
+.idea/
