@@ -142,6 +142,7 @@ class TradovateTrader:
         self._ws_lock = threading.Lock()          # audit item 9/44: prevent duplicate sockets
         self._ws_started = False                   # audit item 9/44
         self._ws_needs_reconnect = False           # flag for cross-thread reconnect
+        self._contract_id_cache: Dict[str, int] = {}
 
         # Audit item 17: request throttle
         self._last_request_time = 0.0
@@ -522,12 +523,16 @@ class TradovateTrader:
 
     def _lookup_contract_id(self, symbol: str) -> Optional[int]:
         """Look up the contract ID for a given symbol."""
+        cached = self._contract_id_cache.get(symbol)
+        if cached:
+            return cached
         try:
             result = self._api_call("GET", f"/contract/find?name={symbol}")
             if result and isinstance(result, dict):
                 cid = result.get("id")
                 if cid:
                     log.info(f"[contract] {symbol} → contractId={cid}")
+                    self._contract_id_cache[symbol] = cid
                     return cid
         except Exception as e:
             log.error(f"[contract] lookup error for {symbol}: {e}")
@@ -802,10 +807,7 @@ class TradovateTrader:
         Uses liquidatePosition instead of placeOrder to avoid accidentally
         opening the opposite direction if the position is already closed."""
         # Look up contractId
-        contract_id = 0
-        contract = self._api_call("GET", f"/contract/find?name={symbol}")
-        if contract:
-            contract_id = contract.get("id", 0)
+        contract_id = self._lookup_contract_id(symbol) or 0
 
         for attempt in range(3):
             self._log_op("error", "safety", "emergency_close",
@@ -818,19 +820,9 @@ class TradovateTrader:
                     "admin": False,
                 })
             else:
-                # Fallback to placeOrder if we can't get contractId
-                close_action = "Sell" if direction == "BUY" else "Buy"
-                result = self._api_call("POST", "/order/placeOrder", {
-                    "symbol": symbol,
-                    "accountId": self.account_id,
-                    "accountSpec": self.account_spec,
-                    "action": close_action,
-                    "orderType": "Market",
-                    "orderQty": 1,
-                    "timeInForce": "Day",
-                    "isAutomated": True,
-                })
-            if result:
+                log.error(f"[{instrument}] EMERGENCY CLOSE blocked - no contractId for {symbol}")
+                result = None
+            if result is not None:
                 log.error(f"[{instrument}] EMERGENCY CLOSE sent via liquidatePosition")
                 return True
             log.error(f"[{instrument}] EMERGENCY CLOSE attempt {attempt+1} FAILED")
@@ -1172,17 +1164,37 @@ class TradovateTrader:
     def get_positions(self):
         return self._api_call("GET", "/position/list")
 
-    def has_open_position(self, symbol: str) -> Tuple[Optional[bool], int]:
-        positions = self.get_positions()
+    def get_position_map(self, positions=None) -> Dict[str, int]:
+        """Return current net position per tracked instrument, matched by contractId."""
+        if positions is None:
+            positions = self.get_positions()
+
+        position_map = {name: 0 for name in SYMBOLS}
         if not positions:
-            return None, 0
+            return position_map
+
+        contract_to_instrument = {}
+        for instrument, symbol in SYMBOLS.items():
+            contract_id = self._lookup_contract_id(symbol)
+            if contract_id:
+                contract_to_instrument[contract_id] = instrument
+
         for pos in positions:
             net_pos = pos.get("netPos", 0)
-            if net_pos != 0:
-                contract_id = pos.get("contractId", 0)
-                if contract_id:
-                    return True, net_pos
-        return False, 0
+            if net_pos == 0:
+                continue
+            instrument = contract_to_instrument.get(pos.get("contractId", 0))
+            if instrument:
+                position_map[instrument] = net_pos
+
+        return position_map
+
+    def has_open_position(self, symbol: str) -> Tuple[Optional[bool], int]:
+        positions = self.get_positions()
+        if positions is None:
+            return None, 0
+        net_pos = self.get_position_map(positions).get(symbol, 0)
+        return net_pos != 0, net_pos
 
     # ─── Position Reconciliation ─────────────────────────────────────────
 
@@ -1207,10 +1219,9 @@ class TradovateTrader:
             # Build a map of contract symbols to their contract IDs
             symbol_to_contract = {}
             for symbol in SYMBOLS.values():
-                self._throttle()
-                contract = self._api_call("GET", f"/contract/find?name={symbol}")
-                if contract:
-                    symbol_to_contract[contract.get("id")] = symbol
+                contract_id = self._lookup_contract_id(symbol)
+                if contract_id:
+                    symbol_to_contract[contract_id] = symbol
 
             orphan_count = 0
             for pos in positions:
@@ -1400,9 +1411,9 @@ class TradovateTrader:
         symbols_ok = True
         for inst_name, symbol in SYMBOLS.items():
             try:
-                contract = self._api_call("GET", f"/contract/find?name={symbol}")
-                if contract and isinstance(contract, dict) and contract.get("id"):
-                    log.info(f"[PREFLIGHT 6/6] {symbol}: PASS (contractId={contract['id']})")
+                contract_id = self._lookup_contract_id(symbol)
+                if contract_id:
+                    log.info(f"[PREFLIGHT 6/6] {symbol}: PASS (contractId={contract_id})")
                 else:
                     log.error(f"[PREFLIGHT 6/6] {symbol}: FAIL — contract not found")
                     symbols_ok = False

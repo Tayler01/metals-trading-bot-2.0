@@ -51,13 +51,18 @@ from typing import Optional, List, Dict
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from logging.handlers import TimedRotatingFileHandler
+from execution_bootstrap import load_execution_module, require_live_execution
+from runtime_helpers import resolve_tracker_from_record, safe_print
+
+print = safe_print
 
 # Webull V2 trading module (limit orders + gRPC events)
-try:
-    from webull_metals_trade_v2 import WebullMetalsTraderV2
-    WEBULL_AVAILABLE = True
-except ImportError:
-    WEBULL_AVAILABLE = False
+WEBULL_MODULE, WEBULL_IMPORT_ERROR = load_execution_module(
+    "webull_metals_trade_v2", ("WebullMetalsTraderV2", "SYMBOLS")
+)
+WebullMetalsTraderV2 = getattr(WEBULL_MODULE, "WebullMetalsTraderV2", None)
+WEBULL_SYMBOLS = getattr(WEBULL_MODULE, "SYMBOLS", {})
+WEBULL_AVAILABLE = WEBULL_MODULE is not None
 
 ET = ZoneInfo("America/New_York")
 
@@ -845,7 +850,10 @@ class MetalsUnifiedBot:
         self.bar_count = 0
 
         # Webull trading integration
-        if WEBULL_AVAILABLE and not paper_only:
+        if not paper_only:
+            require_live_execution(
+                "Webull", "webull_metals_trade_v2", WEBULL_IMPORT_ERROR
+            )
             self.webull = WebullMetalsTraderV2()
             log.info(f"Webull trading: {self.webull.status()}")
         else:
@@ -1089,8 +1097,7 @@ class MetalsUnifiedBot:
         hasn't settled the position data yet."""
         cfg = tracker.cfg
         fmt = cfg.price_fmt
-        from webull_metals_trade import SYMBOLS
-        symbol = SYMBOLS.get(cfg.name)
+        symbol = WEBULL_SYMBOLS.get(cfg.name)
         if not symbol:
             return
 
@@ -1271,13 +1278,7 @@ class MetalsUnifiedBot:
                         log.error(f"Tick parse error: {e}")
                         continue
 
-                    # Route tick to correct instrument tracker by price range
-                    tracker = None
-                    if c > 500 and "MGC" in self.trackers:
-                        tracker = self.trackers["MGC"]
-                    elif c < 500 and "SIL" in self.trackers:
-                        tracker = self.trackers["SIL"]
-
+                    tracker = resolve_tracker_from_record(record, client, self.trackers)
                     if tracker is None:
                         continue
 

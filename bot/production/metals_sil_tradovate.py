@@ -56,13 +56,18 @@ from typing import Optional, List, Dict
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from logging.handlers import TimedRotatingFileHandler
+from execution_bootstrap import load_execution_module, require_live_execution
+from runtime_helpers import resolve_tracker_from_record, safe_print
+
+print = safe_print
 
 # Tradovate trading module
-try:
-    from tradovate_trader import TradovateTrader
-    TRADOVATE_AVAILABLE = True
-except ImportError:
-    TRADOVATE_AVAILABLE = False
+TRADOVATE_MODULE, TRADOVATE_IMPORT_ERROR = load_execution_module(
+    "tradovate_trader", ("TradovateTrader", "SYMBOLS")
+)
+TradovateTrader = getattr(TRADOVATE_MODULE, "TradovateTrader", None)
+TRADOVATE_SYMBOLS = getattr(TRADOVATE_MODULE, "SYMBOLS", {})
+TRADOVATE_AVAILABLE = TRADOVATE_MODULE is not None
 
 ET = ZoneInfo("America/New_York")
 
@@ -879,7 +884,10 @@ class MetalsUnifiedBot:
         self._position_cache_max_age = 5.0  # Max age in seconds before considered stale
 
         # Tradovate trading integration
-        if TRADOVATE_AVAILABLE and not paper_only:
+        if not paper_only:
+            require_live_execution(
+                "Tradovate", "tradovate_trader", TRADOVATE_IMPORT_ERROR
+            )
             self.tradovate = TradovateTrader()
             log.info(f"Tradovate trading: {self.tradovate.status()}")
         else:
@@ -1210,23 +1218,18 @@ class MetalsUnifiedBot:
             return self._position_cache.get(instrument, 0)
 
         positions = self.tradovate.get_positions()
+        if positions is None:
+            cached = self._position_cache.get(instrument, 0)
+            log.warning(f"[{instrument}] Position poll failed - using cached netPos={cached}")
+            return cached
+
         # Reset all cached positions to 0
         for name in self.trackers:
             self._position_cache[name] = 0
 
-        if positions:
-            from tradovate_trader import SYMBOLS as TV_SYMBOLS
-            for pos in positions:
-                net_pos = pos.get("netPos", 0)
-                if net_pos == 0:
-                    continue
-                # Match position to instrument by checking all symbols
-                for inst_name, symbol in TV_SYMBOLS.items():
-                    if inst_name in self.trackers:
-                        # We can't easily match by contractId without a lookup,
-                        # so set the first non-zero position we find for each instrument
-                        self._position_cache[inst_name] = net_pos
-                        break
+        position_map = self.tradovate.get_position_map(positions)
+        for name in self.trackers:
+            self._position_cache[name] = position_map.get(name, 0)
 
         self._position_cache_time = now
         cached = self._position_cache.get(instrument, 0)
@@ -1251,14 +1254,8 @@ class MetalsUnifiedBot:
 
         # Use liquidatePosition to close — Tradovate handles direction and qty
         # Requires contractId — look it up or use cached value from preflight
-        from tradovate_trader import SYMBOLS as TV_SYMBOLS
-        symbol = TV_SYMBOLS.get(name)
-        contract_id = 0
-        if symbol and self.tradovate.account_id:
-            # Get contractId from Tradovate
-            contract = self.tradovate._api_call("GET", f"/contract/find?name={symbol}")
-            if contract:
-                contract_id = contract.get("id", 0)
+        symbol = TRADOVATE_SYMBOLS.get(name)
+        contract_id = self.tradovate._lookup_contract_id(symbol) if symbol else 0
 
         if contract_id and self.tradovate.account_id:
             result = self.tradovate._api_call("POST", "/order/liquidatePosition", {
@@ -1292,6 +1289,9 @@ class MetalsUnifiedBot:
                     log.info(f"[{name}] TRADOVATE: position confirmed flat after liquidate")
             else:
                 log.error(f"[{name}] TRADOVATE EXIT FAILED — position may still be open!")
+
+        if not (contract_id and self.tradovate.account_id):
+            log.error(f"[{name}] TRADOVATE EXIT FAILED - contractId unavailable for {symbol}")
 
         # Clear Tradovate active trade tracking
         self.tradovate.active_trades[name] = None
@@ -1464,13 +1464,7 @@ class MetalsUnifiedBot:
                         log.error(f"Tick parse error: {e}")
                         continue
 
-                    # Route tick to correct instrument tracker by price range
-                    tracker = None
-                    if c > 500 and "MGC" in self.trackers:
-                        tracker = self.trackers["MGC"]
-                    elif c < 500 and "SIL" in self.trackers:
-                        tracker = self.trackers["SIL"]
-
+                    tracker = resolve_tracker_from_record(record, client, self.trackers)
                     if tracker is None:
                         continue
 

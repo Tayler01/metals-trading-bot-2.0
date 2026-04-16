@@ -1,37 +1,31 @@
-# Tradovate API Reference — Verified Facts
+# Tradovate API Reference - Repo-Verified Notes
+
+This file captures the Tradovate facts that were directly validated during the repo hardening pass. It is intentionally narrower than the broader API snapshot document.
 
 ## Authentication
-- POST `/auth/accesstokenrequest` with: name, password, appId, appVersion, deviceId, cid, sec
-- Token expires in 60-90 minutes (parse `expirationTime` from response)
-- Refresh: POST `/auth/renewaccesstoken` before expiry
-- Fallback refresh timer: 55 minutes if expiry parsing fails
+- `POST /auth/accesstokenrequest` requires: `name`, `password`, `appId`, `appVersion`, `deviceId`, `cid`, and `sec`.
+- Token refresh uses `POST /auth/renewaccesstoken`.
+- The runtime should parse `expirationTime` when available and fall back to a safe refresh interval if parsing fails.
 
 ## WebSocket
-- URL: `wss://demo.tradovateapi.com/v1/websocket` (demo) or `wss://live.tradovateapi.com/v1/websocket` (live)
-- Auth: send plain text `authorize\n0\n\n{accessToken}` (NOT JSON, id must be 0)
-- Heartbeat: send `[]` every 2.5 seconds
-- Frame types: 'o' (open), 'h' (heartbeat), 'a' (data array), 'c' (close)
-- Token refresh does NOT require WS reconnect — WS stays alive, only REST token rotates
+- Demo WebSocket: `wss://demo.tradovateapi.com/v1/websocket`
+- Live WebSocket: `wss://live.tradovateapi.com/v1/websocket`
+- Verified auth frame: plain text `authorize\n0\n\n{accessToken}`
+- The auth id must be `0`.
+- Heartbeat frame: `[]`
+- WebSocket token refresh does not require disconnecting the socket.
 
 ## Orders
-- Entry: POST `/order/placeOrder` with accountId, contractId, action (Buy/Sell), orderQty, orderType ("Market")
-- Close: POST `/order/liquidatePosition` with accountId, contractId, admin (true/false)
-- NEVER use placeOrder to close — it opens opposite position on flat accounts
-- Cancel: POST `/order/cancelOrder` with orderId
+- Entry path: `POST /order/placeOrder`
+- Safe close path: `POST /order/liquidatePosition`
+- Do not use `placeOrder` as a generic close operation in this repo.
+- Cancel path: `POST /order/cancelOrder`
 
 ## Positions
-- GET `/position/list` — returns all positions
-- Each position has: id, accountId, contractId, netPos, netPrice
-- netPos > 0 = long, netPos < 0 = short, netPos = 0 = flat
+- `GET /position/list` returns open and flat position records.
+- Use `contractId` plus `netPos` for reconciliation.
+- `netPos > 0` means long, `netPos < 0` means short, and `netPos = 0` means flat.
 
-## URLs
-- Demo REST: https://demo.tradovateapi.com/v1
-- Live REST: https://live.tradovateapi.com/v1
-- Demo WS: wss://demo.tradovateapi.com/v1/websocket
-- Live WS: wss://live.tradovateapi.com/v1/websocket
-
-## Margins (Tradovate)
-- MGC day margin: $200
-- SIL day margin: $1,000
-- Margins switch from day to maintenance at 4:45 PM ET
-- Bot closes all positions by 4:40 PM ET to avoid margin call
+## Operational Note
+- Margin values and broker risk policies change over time and are intentionally not hard-coded here.
+- The repo's operational stance is still to flatten before the end-of-day risk transition and to verify current margin policy directly with the broker.

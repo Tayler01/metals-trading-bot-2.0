@@ -21,6 +21,7 @@ Thumbs.db
 logs/trade_logs/*.log
 logs/trade_logs/*.txt
 bot/production/logs/
+bot/production/*_state.json
 
 # IDE
 .vscode/

@@ -1,90 +1,48 @@
-# CME Micro Silver (SIL) Futures Contract Specifications
+# CME Micro Silver (SIL) Reference Snapshot
 
-> Fetched: Sunday, April 12, 2026
-> Sources: cmegroup.com, ampfutures.com, quantvps.com
+Reference notes for the SIL contract used in this repo. Use CME and your broker as the authority for current tradability, hours, and margin policy.
 
-## Contract Overview
-
+## Core Contract Facts
 | Specification | Value |
 |---------------|-------|
-| **Symbol** | SIL |
-| **Exchange** | COMEX (CME Group) |
-| **Contract Size** | 1,000 troy ounces of silver |
-| **Relative Size** | 1/5th of standard Silver (SI) futures |
-| **Minimum Price Fluctuation (Tick Size)** | $0.005 per troy ounce |
-| **Tick Value** | $5.00 per contract |
-| **Settlement** | Physical delivery |
+| Symbol | SIL |
+| Exchange | COMEX (CME Group) |
+| Contract size | 1,000 troy ounces of silver |
+| Relative size | 1/5 of standard Silver (`SI`) |
+| Minimum tick | $0.005 per troy ounce |
+| Tick value | $5.00 per contract |
+| Settlement | Physical delivery |
 
-**Note on tick size discrepancy:** AMP Futures lists tick size as $0.01 ($10.00/tick). CME official spec shows $0.005 ($5.00/tick). Verify with CME directly for the authoritative value.
+## Trading Session Notes
+- Electronic trading runs nearly 24 hours during the standard CME weekly cycle.
+- There is a daily maintenance break.
+- Re-check the CME product page for the current schedule and holiday treatment.
 
-## Trading Hours
+## Contract Months
+- Main cycle used in this repo includes January, March, May, July, September, October, November, and December.
+- Example month code mapping:
+  - `F` = January
+  - `H` = March
+  - `K` = May
+  - `N` = July
+  - `U` = September
+  - `V` = October
+  - `X` = November
+  - `Z` = December
 
-| Session | Hours (Eastern Time) |
-|---------|---------------------|
-| Electronic (Globex) | Sunday 6:00 PM - Friday 5:00 PM ET |
-| Daily Break | 5:00 PM - 6:00 PM ET (1 hour) |
-| Trading nearly 24 hours | Yes, Sunday-Friday |
+## Repo Symbology Notes
+| Platform | Format |
+|----------|--------|
+| CME/Globex | `SIL` root |
+| Databento | explicit month contracts such as `SILK6` |
+| Tradovate | month contract such as `SILN6` or the current front month |
+| Rithmic | root plus exchange mapping in the runtime |
 
-## Contract Months (Trading Months)
+## Important Repo Rule
+- For Databento historical downloads in this repo, use explicit month contracts.
+- Do not use parent symbols like `SIL.FUT` for backtest regeneration.
 
-**Month codes:** F, H, K, N, U, V, X, Z
-
-| Code | Month |
-|------|-------|
-| F | January |
-| H | March |
-| K | May |
-| N | July |
-| U | September |
-| V | October |
-| X | November |
-| Z | December |
-
-## Margin Requirements
-
-**NOTE:** Margin requirements change frequently with market volatility. Always verify current margins with your broker.
-
-| Type | Approximate Amount |
-|------|-------------------|
-| **Initial Margin** | ~$4,400 |
-| **Maintenance Margin** | ~$4,000 |
-| **Day Trade Margin** | Varies by broker (often lower) |
-
-*Margins from web search results — verify current levels with your broker.*
-
-## Symbology
-
-| Platform | Symbol Format |
-|----------|--------------|
-| CME Globex | SIL |
-| Databento | `SIL.FUT` (parent) or specific month |
-| Tradovate | `SILN6` (product + month + year) |
-| Rithmic | `SIL` with exchange `CME` |
-
-### Month Codes for Symbol Construction
-
-| Jan | Feb | Mar | Apr | May | Jun | Jul | Aug | Sep | Oct | Nov | Dec |
-|-----|-----|-----|-----|-----|-----|-----|-----|-----|-----|-----|-----|
-| F | G | H | J | K | M | N | Q | U | V | X | Z |
-
-Example: `SILN6` = Micro Silver, July 2026
-
-## Key Characteristics
-
-- Designed for traders wanting smaller silver exposure
-- 1/5th the size of standard Silver (SI) futures (5,000 oz, $25/tick)
-- Physically settled on COMEX
-- Good liquidity during regular trading hours
-
-## Related Contracts
-
-| Contract | Symbol | Size | Tick Value |
-|----------|--------|------|------------|
-| Standard Silver | SI | 5,000 oz | $25.00 |
-| **Micro Silver** | **SIL** | **1,000 oz** | **$5.00** |
-
-## Links
-
-- CME Product Page: https://www.cmegroup.com/markets/metals/precious/1000-oz-silver.html
-- Contract Specs: https://www.cmegroup.com/markets/metals/precious/1000-oz-silver.contractSpecs.html
-- Micro Gold & Silver Overview: https://www.cmegroup.com/education/lessons/micro-gold-and-micro-silver-futures-product-overview
+## Reference Links
+- CME product page: https://www.cmegroup.com/markets/metals/precious/1000-oz-silver.html
+- CME contract specs: https://www.cmegroup.com/markets/metals/precious/1000-oz-silver.contractSpecs.html
+- CME overview: https://www.cmegroup.com/education/lessons/micro-gold-and-micro-silver-futures-product-overview

@@ -1,51 +1,66 @@
 """Fetch April 2026 1-second data for MGC and SIL from Databento."""
-import databento as db
+
+from pathlib import Path
 import os
-import sys
 
-# Load env
-env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "metals_unified_bot", ".env")
-if os.path.exists(env_path):
-    with open(env_path) as f:
-        for line in f:
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip())
+import databento as db
 
-key = os.environ.get("DATABENTO_API_KEY", "")
-print(f"Databento key: {key[:10]}...")
 
-client = db.Historical(key=key)
-
-# Fetch MGC April data
-print("Fetching MGC April 1-12, 2026 (1-second OHLCV)...")
-mgc_data = client.timeseries.get_range(
-    dataset="GLBX.MDP3",
-    symbols=["MGC.FUT"],
-    schema="ohlcv-1s",
-    start="2026-04-01T00:00:00",
-    end="2026-04-13T00:00:00",
-    stype_in="parent",
+REPO_ROOT = Path(__file__).resolve().parents[1]
+OUTPUT_DIR = REPO_ROOT / "results"
+ENV_CANDIDATES = (
+    REPO_ROOT / "config" / ".env",
+    REPO_ROOT / ".env",
 )
-mgc_df = mgc_data.to_df()
-print(f"  MGC: {len(mgc_df):,} bars, {mgc_df.index[0]} to {mgc_df.index[-1]}")
-mgc_df.to_parquet("results/mgc_april_1s.parquet")
-print("  Saved to results/mgc_april_1s.parquet")
 
-# Fetch SIL April data
-print("Fetching SIL April 1-12, 2026 (1-second OHLCV)...")
-sil_data = client.timeseries.get_range(
-    dataset="GLBX.MDP3",
-    symbols=["SIL.FUT"],
-    schema="ohlcv-1s",
-    start="2026-04-01T00:00:00",
-    end="2026-04-13T00:00:00",
-    stype_in="parent",
-)
-sil_df = sil_data.to_df()
-print(f"  SIL: {len(sil_df):,} bars, {sil_df.index[0]} to {sil_df.index[-1]}")
-sil_df.to_parquet("results/sil_april_1s.parquet")
-print("  Saved to results/sil_april_1s.parquet")
 
-print("\nDone! Both datasets saved.")
+def load_env() -> None:
+    """Load the first repo-level .env file that exists without overwriting shell vars."""
+    for env_path in ENV_CANDIDATES:
+        if not env_path.exists():
+            continue
+
+        with env_path.open() as env_file:
+            for line in env_file:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, value = line.split("=", 1)
+                    os.environ.setdefault(key.strip(), value.strip())
+        return
+
+
+def fetch_range(client: db.Historical, symbol: str, output_name: str) -> None:
+    print(f"Fetching {symbol} April 1-12, 2026 (1-second OHLCV)...")
+    data = client.timeseries.get_range(
+        dataset="GLBX.MDP3",
+        symbols=[symbol],
+        schema="ohlcv-1s",
+        start="2026-04-01T00:00:00",
+        end="2026-04-13T00:00:00",
+        stype_in="raw_symbol",
+    )
+    df = data.to_df()
+    output_path = OUTPUT_DIR / output_name
+    df.to_parquet(output_path)
+    print(f"  {symbol}: {len(df):,} bars, {df.index[0]} to {df.index[-1]}")
+    print(f"  Saved to {output_path}")
+
+
+def main() -> None:
+    load_env()
+    key = os.environ.get("DATABENTO_API_KEY", "")
+    if not key:
+        raise RuntimeError(
+            "DATABENTO_API_KEY is not set. Export it in your shell or place it in config/.env."
+        )
+
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    client = db.Historical(key=key)
+
+    fetch_range(client, "MGCM6", "mgc_april_1s.parquet")
+    fetch_range(client, "SILK6", "sil_april_1s.parquet")
+    print("\nDone! Both datasets saved.")
+
+
+if __name__ == "__main__":
+    main()

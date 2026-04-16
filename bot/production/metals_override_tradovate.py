@@ -60,13 +60,18 @@ from typing import Optional, List, Dict
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from logging.handlers import TimedRotatingFileHandler
+from execution_bootstrap import load_execution_module, require_live_execution
+from runtime_helpers import resolve_tracker_from_record, safe_print
+
+print = safe_print
 
 # Tradovate trading module
-try:
-    from tradovate_trader import TradovateTrader
-    TRADOVATE_AVAILABLE = True
-except ImportError:
-    TRADOVATE_AVAILABLE = False
+TRADOVATE_MODULE, TRADOVATE_IMPORT_ERROR = load_execution_module(
+    "tradovate_trader", ("TradovateTrader", "SYMBOLS")
+)
+TradovateTrader = getattr(TRADOVATE_MODULE, "TradovateTrader", None)
+TRADOVATE_SYMBOLS = getattr(TRADOVATE_MODULE, "SYMBOLS", {})
+TRADOVATE_AVAILABLE = TRADOVATE_MODULE is not None
 
 ET = ZoneInfo("America/New_York")
 
@@ -877,7 +882,10 @@ class MetalsUnifiedBot:
         self.bar_count = 0
 
         # Tradovate trading integration
-        if TRADOVATE_AVAILABLE and not paper_only:
+        if not paper_only:
+            require_live_execution(
+                "Tradovate", "tradovate_trader", TRADOVATE_IMPORT_ERROR
+            )
             self.tradovate = TradovateTrader()
             log.info(f"Tradovate trading: {self.tradovate.status()}")
         else:
@@ -1208,24 +1216,42 @@ class MetalsUnifiedBot:
             if active_trade.tp_order_id:
                 self.tradovate.cancel_order(active_trade.tp_order_id)
 
-        # Place market exit order
-        from tradovate_trader import SYMBOLS as TV_SYMBOLS
-        symbol = TV_SYMBOLS.get(name)
-        if symbol and self.tradovate.account_id:
-            exit_action = "Sell" if trade.direction == LONG else "Buy"
-            exit_body = {
-                "symbol": symbol,
+        # Use liquidatePosition so a flat account cannot accidentally flip direction
+        symbol = TRADOVATE_SYMBOLS.get(name)
+        contract_id = self.tradovate._lookup_contract_id(symbol) if symbol else 0
+        if contract_id and self.tradovate.account_id:
+            result = self.tradovate._api_call("POST", "/order/liquidatePosition", {
                 "accountId": self.tradovate.account_id,
-                "accountSpec": self.tradovate.account_spec,
-                "action": exit_action,
-                "orderType": "Market",
-                "orderQty": 1,
-                "timeInForce": "Day",
-                "isAutomated": True,
-            }
-            result = self.tradovate._api_call("POST", "/order/placeOrder", exit_body)
-            exit_status = "OK" if result else "FAILED"
-            log.info(f"[{name}] TRADOVATE EXIT: {exit_action} -> {exit_status}")
+                "contractId": contract_id,
+                "admin": False,
+            })
+            exit_status = "OK" if result is not None else "FAILED"
+            log.info(f"[{name}] TRADOVATE EXIT (liquidatePosition): {exit_status}")
+
+            if exit_status == "OK":
+                import time as _time
+                _time.sleep(0.5)
+                has_pos, net_pos = self.tradovate.has_open_position(name)
+                if has_pos:
+                    log.warning(f"[{name}] TRADOVATE: position NOT flat after liquidate - "
+                                f"netPos={net_pos} - retrying with contractId={contract_id}")
+                    self.tradovate._api_call("POST", "/order/liquidatePosition", {
+                        "accountId": self.tradovate.account_id,
+                        "contractId": contract_id,
+                        "admin": False,
+                    })
+                    _time.sleep(0.5)
+                    has_pos, net_pos = self.tradovate.has_open_position(name)
+                    if has_pos:
+                        log.error(f"[{name}] TRADOVATE: STILL NOT FLAT after retry - netPos={net_pos}")
+                    else:
+                        log.info(f"[{name}] TRADOVATE: flat after retry liquidate")
+                else:
+                    log.info(f"[{name}] TRADOVATE: position confirmed flat after liquidate")
+            else:
+                log.error(f"[{name}] TRADOVATE EXIT FAILED - position may still be open!")
+        else:
+            log.error(f"[{name}] TRADOVATE EXIT FAILED - contractId unavailable for {symbol}")
 
         # Clear Tradovate active trade tracking
         self.tradovate.active_trades[name] = None
@@ -1398,13 +1424,7 @@ class MetalsUnifiedBot:
                         log.error(f"Tick parse error: {e}")
                         continue
 
-                    # Route tick to correct instrument tracker by price range
-                    tracker = None
-                    if c > 500 and "MGC" in self.trackers:
-                        tracker = self.trackers["MGC"]
-                    elif c < 500 and "SIL" in self.trackers:
-                        tracker = self.trackers["SIL"]
-
+                    tracker = resolve_tracker_from_record(record, client, self.trackers)
                     if tracker is None:
                         continue
 

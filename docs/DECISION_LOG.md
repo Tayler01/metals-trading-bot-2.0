@@ -1,34 +1,33 @@
 # Decision Log
 
 ## 2026-04-14: All exits use liquidatePosition
-- **Why**: placeOrder opens opposite positions on flat accounts, creating orphans
-- **Impact**: Eliminated position stacking bug
+- Why: opposite-direction `placeOrder` can open a new position on a flat account instead of safely flattening.
+- Impact: removed the position-stacking/orphan risk from the Tradovate close path.
 
-## 2026-04-14: Market orders for entries (not limit)
-- **Why**: Limit orders only fill 64% of the time on SIL from Chicago VPS
-- **Impact**: Accept ~2-3 tick entry slippage for 100% fill rate
+## 2026-04-14: Market orders for entries, not limits
+- Why: limit entries were underfilling badly in the observed SIL runtime from the Chicago VPS path.
+- Impact: accepted some entry slippage in exchange for materially better fill reliability.
 
-## 2026-04-14: SIL baseline goes live first
-- **Why**: $50-118/trade vs MGC's $10-17/trade — much more slippage headroom
-- **Impact**: MGC on hold until execution improves
+## 2026-04-14: SIL baseline goes first
+- Why: SIL has materially more slippage headroom than MGC in the stored backtest results.
+- Impact: MGC remains backtested but not deployed.
 
 ## 2026-04-13: Chicago VPS over Oracle Cloud
-- **Why**: <1ms to CME vs ~15ms from Oracle. Databento doesn't work on Windows.
-- **Impact**: Switched from Windows VPS to Ubuntu on TradingVPS
+- Why: lower latency to CME and a Linux environment that works cleanly with the market-data/runtime stack.
+- Impact: operational focus shifted to Linux-host deployment instead of the older Windows VPS path.
 
-## 2026-04-13: Tradovate as single source of truth
-- **Why**: Paper tracker diverged from reality, causing orphan positions
-- **Impact**: Bot checks Tradovate position before every entry
+## 2026-04-13: Tradovate is the source of truth for live position state
+- Why: paper state alone can drift from broker reality and create orphans.
+- Impact: Tradovate position checks now gate entries and reconciliation.
 
-## 2026-04-10: Tradovate over Webull for execution
-- **Why**: Tradovate offers DMA to CME, Webull routes through market makers
-- **Impact**: Lower slippage potential, direct exchange access
+## 2026-04-10: Tradovate over Webull for the primary live path
+- Why: direct futures-focused execution fit the repo's live goals better than the earlier Webull path.
+- Impact: Tradovate became the primary live progression target, while Webull remains supported.
 
 ## 2026-03-28: Elephant bar strategy chosen
-- **Why**: Backtested across multiple instruments, strongest edge on SIL and MGC
-- **Impact**: All bots use elephant bar breakout with trend filter
+- Why: it produced the strongest stored results across the instruments being tracked here.
+- Impact: the production and backtest surfaces all center on the same breakout-plus-trend-filter model.
 
-## Strategy Parameters (current)
-- Arrived at through extensive sweeps across Jan-Mar 2026 data
-- tight_trail_ticks=10 may be too aggressive in strong trends (under investigation)
-- Sweep running: tight_trail 10-40 across Q4 2025, Jan-Mar 2026, April 2026
+## Current Strategy Notes
+- `tight_trail_ticks=10` is still under review for trend-following behavior.
+- More strategy regression coverage and stricter data validation remain on the active backlog.

@@ -1,11 +1,11 @@
-# async_rithmic Python Library Reference
+# async_rithmic Python Reference Snapshot
 
-> Fetched: Sunday, April 12, 2026
-> Sources: github.com/rundef/async_rithmic, pypi.org/project/async-rithmic, async-rithmic.readthedocs.io
+Reference snapshot for the Python library used by the repo's Rithmic integration. Re-verify package details and APIs before relying on this document for a new implementation.
 
-## Overview
-
-async_rithmic is a modern, high-performance Python API for the Rithmic trading platform. Built with an async-first architecture using Protocol Buffers over WebSocket.
+## Repo Usage
+- The repo's Rithmic execution layer lives in `bot/execution/rithmic_metals_trade.py`.
+- The repo currently pins `async_rithmic==1.5.9` in `requirements-rithmic.txt`.
+- Treat this file as an orientation note, not the source of truth.
 
 ## Installation
 
@@ -13,24 +13,12 @@ async_rithmic is a modern, high-performance Python API for the Rithmic trading p
 pip install async_rithmic
 ```
 
-**Requirements:** Python 3.10+
+## Overview
+- Async-first Python interface for Rithmic.
+- Uses separate plant connections for market data, history, and order flow.
+- Supports reconnect/retry behavior, account access, and streaming data workflows.
 
-**Latest version:** v1.5.9 (as of fetch date)
-
-**License:** MIT
-
-## Key Features
-
-- Async/await architecture for scalability
-- Automatic reconnection with customizable backoff and retry logic
-- Automatic retries for slow requests with configurable thresholds
-- Multi-account support
-- Historical and live time bars
-- Real-time tick data and best bid/ask streaming
-- Full order book (L2) streaming across multiple price levels
-- Resilience to network drops, internet hiccups, server restarts, protocol errors
-
-## Connection Setup
+## Typical Connection Pattern
 
 ```python
 from async_rithmic import RithmicClient
@@ -38,55 +26,28 @@ from async_rithmic import RithmicClient
 client = RithmicClient(
     user="your_username",
     password="your_password",
-    system_name="Rithmic Paper Trading",  # or live system
+    system_name="Rithmic Paper Trading",
     app_name="my_trading_bot",
     app_version="1.0.0",
-    # Additional connection parameters...
 )
 
 await client.connect()
 ```
 
-### Connection Lifecycle Callbacks
+## Common Data Workflows
 
-```python
-# Register callbacks for connection events
-# - Successful plant connection
-# - Disconnection events
-# - Reconnection events
-```
-
-## Market Data API
-
-### Subscribe to Live Market Data
-
+### Live market data
 ```python
 from async_rithmic import DataType
 
-# Subscribe to last trade data
 await client.subscribe_to_market_data(
     symbol="MGC",
     exchange="CME",
-    data_type=DataType.LAST_TRADE
-)
-
-# Subscribe to best bid/offer
-await client.subscribe_to_market_data(
-    symbol="MGC",
-    exchange="CME",
-    data_type=DataType.BBO
+    data_type=DataType.LAST_TRADE,
 )
 ```
 
-### Data Types
-
-| DataType | Description |
-|----------|-------------|
-| `DataType.LAST_TRADE` | Last trade price/size |
-| `DataType.BBO` | Best bid and offer |
-
-### Subscribe to Time Bar Data
-
+### Time bars
 ```python
 from async_rithmic import BarType
 
@@ -94,113 +55,32 @@ await client.subscribe_to_time_bar_data(
     symbol="MGC",
     exchange="CME",
     bar_type=BarType.MINUTE_BAR,
-    bar_period=1  # 1-minute bars
+    bar_period=1,
 )
 ```
 
-### Bar Types
-
-| BarType | Description |
-|---------|-------------|
-| `BarType.SECOND_BAR` | Second-based bars |
-| `BarType.MINUTE_BAR` | Minute-based bars |
-| `BarType.DAILY_BAR` | Daily bars |
-| `BarType.WEEKLY_BAR` | Weekly bars |
-
-## Historical Data API
-
-### Get Historical Tick Data
-
+### Historical requests
 ```python
 ticks = await client.get_historical_tick_data(
     symbol="MGC",
     exchange="CME",
     start_date="20240101",
-    end_date="20240102"
-)
-```
-
-### Get Historical Time Bars
-
-```python
-bars = await client.get_historical_time_bars(
-    symbol="MGC",
-    exchange="CME",
-    start_date="20240101",
     end_date="20240102",
-    bar_type=BarType.MINUTE_BAR,
-    bar_period=1
 )
 ```
 
-## Order API
+## Order Workflows
+- List active orders.
+- Request order history.
+- Place, modify, and cancel orders.
+- Select the intended account explicitly for trading operations.
 
-### List Active Orders
+## Plant Model
+- `TICKER_PLANT`: live market data
+- `HISTORY_PLANT`: historical queries
+- `ORDER_PLANT`: order and execution flow
 
-```python
-orders = await client.list_orders()
-```
-
-### Show Order History
-
-```python
-# View order history for a specific day (YYYYMMDD format)
-history = await client.show_order_history_summary(date="20240101")
-```
-
-### Place Orders
-
-The library supports full order execution and management:
-- Market orders
-- Limit orders
-- Stop orders
-- Order modifications
-- Order cancellations
-
-### Account Selection
-
-```python
-# Specify which account to use for trading operations
-# Multi-account support built in
-```
-
-## Rithmic Plant Architecture
-
-async_rithmic connects to separate Plants via WebSocket:
-
-| Plant | Purpose |
-|-------|---------|
-| `TICKER_PLANT` | Live market data streaming |
-| `HISTORY_PLANT` | Historical data retrieval |
-| `ORDER_PLANT` | Order management and execution |
-
-Each plant maintains its own WebSocket connection with independent reconnection logic.
-
-## Error Handling & Resilience
-
-- Automatic reconnection on network drops
-- Configurable backoff parameters
-- Automatic retries for slow requests
-- Handles: internet hiccups, server restarts, unexpected protocol errors
-
-## Testing
-
-```bash
-make tests
-```
-
-## Repository Stats
-
-- GitHub: https://github.com/rundef/async_rithmic
-- Stars: 85, Forks: 19, Commits: 146
-- 30 released versions
-
-## Links
-
+## Reference Links
 - GitHub: https://github.com/rundef/async_rithmic
 - PyPI: https://pypi.org/project/async-rithmic/
-- Documentation: https://async-rithmic.readthedocs.io/
-- Market Data Docs: https://async-rithmic.readthedocs.io/en/latest/realtime_data.html
-- Order API Docs: https://async-rithmic.readthedocs.io/en/latest/orders.html
-- Historical Data Docs: https://async-rithmic.readthedocs.io/en/latest/historical_data.html
-- Connection Docs: https://async-rithmic.readthedocs.io/en/latest/connection.html
+- Docs: https://async-rithmic.readthedocs.io/

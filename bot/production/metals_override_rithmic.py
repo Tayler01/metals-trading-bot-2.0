@@ -51,13 +51,17 @@ from typing import Optional, List, Dict
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from logging.handlers import TimedRotatingFileHandler
+from execution_bootstrap import load_execution_module, require_live_execution
+from runtime_helpers import safe_print
+
+print = safe_print
 
 # Rithmic trading module
-try:
-    from rithmic_metals_trade import RithmicMetalsTrader
-    RITHMIC_AVAILABLE = True
-except ImportError:
-    RITHMIC_AVAILABLE = False
+RITHMIC_MODULE, RITHMIC_IMPORT_ERROR = load_execution_module(
+    "rithmic_metals_trade", ("RithmicMetalsTrader",)
+)
+RithmicMetalsTrader = getattr(RITHMIC_MODULE, "RithmicMetalsTrader", None)
+RITHMIC_AVAILABLE = RITHMIC_MODULE is not None
 
 ET = ZoneInfo("America/New_York")
 
@@ -858,7 +862,10 @@ class MetalsUnifiedBot:
         self.bar_count = 0
 
         # Rithmic trading integration
-        if RITHMIC_AVAILABLE and not paper_only:
+        if not paper_only:
+            require_live_execution(
+                "Rithmic", "rithmic_metals_trade", RITHMIC_IMPORT_ERROR
+            )
             self.rithmic = RithmicMetalsTrader()
             log.info(f"Rithmic trading: {self.rithmic.status()}")
         else:
@@ -1262,13 +1269,6 @@ class MetalsUnifiedBot:
 
             # Route tick to correct instrument tracker
             instrument_name = symbol_to_instrument.get(symbol)
-            if not instrument_name:
-                # Fallback: try price-range routing
-                if c > 500 and "MGC" in self.trackers:
-                    instrument_name = "MGC"
-                elif c < 500 and "SIL" in self.trackers:
-                    instrument_name = "SIL"
-
             if not instrument_name or instrument_name not in self.trackers:
                 return
 

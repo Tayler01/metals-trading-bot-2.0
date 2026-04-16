@@ -51,13 +51,18 @@ from typing import Optional, List, Dict
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from logging.handlers import TimedRotatingFileHandler
+from execution_bootstrap import load_execution_module, require_live_execution
+from runtime_helpers import resolve_tracker_from_record, safe_print
 
-# Webull trading module (forked from MCL bot, adapted for metals)
-try:
-    from webull_metals_trade import WebullMetalsTrader
-    WEBULL_AVAILABLE = True
-except ImportError:
-    WEBULL_AVAILABLE = False
+print = safe_print
+
+# Webull trading module (V2 execution path used across live bots)
+WEBULL_MODULE, WEBULL_IMPORT_ERROR = load_execution_module(
+    "webull_metals_trade_v2", ("WebullMetalsTraderV2", "SYMBOLS")
+)
+WebullMetalsTraderV2 = getattr(WEBULL_MODULE, "WebullMetalsTraderV2", None)
+WEBULL_SYMBOLS = getattr(WEBULL_MODULE, "SYMBOLS", {})
+WEBULL_AVAILABLE = WEBULL_MODULE is not None
 
 ET = ZoneInfo("America/New_York")
 
@@ -247,6 +252,8 @@ class PaperTrade:
     lock_until_ts: Optional[float] = None  # Unix timestamp when lock expires
     initial_stop: float = 0.0
     entry_body_ticks: float = 0
+    fill_adjusting: bool = False  # Skip stop checks while the V2 entry wait is active
+    tp_limit_pending: bool = False  # Reserved for future TP-on-exchange handling
 
 
 @dataclass
@@ -543,6 +550,10 @@ class InstrumentTracker:
         for trade in self.open_trades:
             trade.bars_held += 1
 
+            if trade.fill_adjusting:
+                still_open.append(trade)
+                continue
+
             if trade.direction == LONG:
                 # Track highest high since entry
                 if h > trade.extreme_since_entry:
@@ -620,6 +631,11 @@ class InstrumentTracker:
                     layer = "PROFIT_LOCK"
                 elif unrealized_ticks >= cfg.be_at_ticks:
                     layer = "BREAKEVEN+"
+
+                if trade.tp_limit_pending and layer in ("PROFIT_LOCK", "BREAKEVEN+"):
+                    still_open.append(trade)
+                    log.debug(f"[{cfg.name}] STOP #{trade.id}: {layer} skipped - TP limit pending")
+                    continue
 
                 log.debug(f"[{cfg.name}] STOP #{trade.id}: layer={layer} "
                           f"price={stop_price:{cfg.price_fmt}} "
@@ -828,8 +844,9 @@ class MetalsUnifiedBot:
         self.bar_count = 0
 
         # Webull trading integration
-        if WEBULL_AVAILABLE and not paper_only:
-            self.webull = WebullMetalsTrader()
+        if not paper_only:
+            require_live_execution("Webull", "webull_metals_trade_v2", WEBULL_IMPORT_ERROR)
+            self.webull = WebullMetalsTraderV2()
             log.info(f"Webull trading: {self.webull.status()}")
         else:
             self.webull = None
@@ -972,10 +989,10 @@ class MetalsUnifiedBot:
                                             f"{trade.pnl_ticks:+.0f}t | "
                                             f"${trade.pnl_dollars:+.2f}"
                                         )
-                                        # Webull: close EOD position
-                                        if self.webull:
+                                        # V2: market exit for EOD
+                                        if self.webull and self.webull.status() == "LIVE":
                                             exit_side = "SELL" if trade.direction == LONG else "BUY"
-                                            result = self.webull.place_order(name, exit_side, is_exit=True)
+                                            result = self.webull.place_market_stop(name, exit_side)
                                             log.info(f"[{name}] WEBULL EOD: {exit_side} → {result['status']}")
                                             self.webull.record_pnl(trade.pnl_dollars)
                         self.eod_closed = True
@@ -1072,8 +1089,7 @@ class MetalsUnifiedBot:
         hasn't settled the position data yet."""
         cfg = tracker.cfg
         fmt = cfg.price_fmt
-        from webull_metals_trade import SYMBOLS
-        symbol = SYMBOLS.get(cfg.name)
+        symbol = WEBULL_SYMBOLS.get(cfg.name)
         if not symbol:
             return
 
@@ -1203,6 +1219,7 @@ class MetalsUnifiedBot:
         # Webull startup sync (Bugs #1, #2, #6)
         if self.webull:
             self.webull.sync_positions(self.trackers, discord_send=discord_send)
+            self.webull.start_event_stream()
 
         tick_count = 0
 
@@ -1252,13 +1269,7 @@ class MetalsUnifiedBot:
                         log.error(f"Tick parse error: {e}")
                         continue
 
-                    # Route tick to correct instrument tracker by price range
-                    tracker = None
-                    if c > 500 and "MGC" in self.trackers:
-                        tracker = self.trackers["MGC"]
-                    elif c < 500 and "SIL" in self.trackers:
-                        tracker = self.trackers["SIL"]
-
+                    tracker = resolve_tracker_from_record(record, client, self.trackers)
                     if tracker is None:
                         continue
 
@@ -1280,10 +1291,9 @@ class MetalsUnifiedBot:
                         log.info(f"[{tracker.cfg.name}] EXIT #{trade.id} ({trade.direction}) @ "
                                  f"{trade.exit_price:{tracker.cfg.price_fmt}} | "
                                  f"{trade.pnl_ticks:+.0f}t | ${trade.pnl_dollars:+.2f}")
-                        # Webull: close position (reverse the entry direction)
-                        if self.webull:
+                        if self.webull and self.webull.status() == "LIVE":
                             exit_side = "SELL" if trade.direction == LONG else "BUY"
-                            result = self.webull.place_order(tracker.cfg.name, exit_side, is_exit=True)
+                            result = self.webull.place_market_stop(tracker.cfg.name, exit_side)
                             log.info(f"[{tracker.cfg.name}] WEBULL EXIT: {exit_side} → {result['status']}")
                             self.webull.record_pnl(trade.pnl_dollars)
 
@@ -1293,11 +1303,22 @@ class MetalsUnifiedBot:
                         webull_ok = True
                         if self.webull and self.webull.status() == "LIVE":
                             entry_side = "BUY" if new_trade.direction == LONG else "SELL"
-                            result = self.webull.place_order(tracker.cfg.name, entry_side)
+                            new_trade.fill_adjusting = True
+                            result = self.webull.place_limit_entry(
+                                tracker.cfg.name,
+                                entry_side,
+                                new_trade.entry_price,
+                                tp_ticks=0,
+                                tick_size=tracker.cfg.tick_size,
+                            )
                             log.info(f"[{tracker.cfg.name}] WEBULL ENTRY: {entry_side} → {result['status']}")
+                            new_trade.fill_adjusting = False
                             if result["status"] == "FILLED":
-                                # Check actual fill price and adjust stops
-                                self._adjust_fill_price(tracker, new_trade)
+                                fill_price = result.get("fill_price", new_trade.entry_price)
+                                log.info(f"[{tracker.cfg.name}] LIMIT ENTRY FILLED: "
+                                         f"${fill_price:{tracker.cfg.price_fmt}} | "
+                                         f"stop={new_trade.initial_stop:{tracker.cfg.price_fmt}} | "
+                                         f"$0 entry slippage")
                             elif result["status"] != "FILLED":
                                 # Webull entry blocked/failed — cancel the paper trade too
                                 webull_ok = False
@@ -1317,9 +1338,9 @@ class MetalsUnifiedBot:
                                      f"{new_trade.entry_price:{tracker.cfg.price_fmt}} | "
                                      f"{new_trade.signal_type} | mode={tracker.current_mode}")
                             # Webull: paper mode — just log
-                            if self.webull and self.webull.status() != "LIVE":
+                            if False and self.webull and self.webull.status() != "LIVE":
                                 entry_side = "BUY" if new_trade.direction == LONG else "SELL"
-                                result = self.webull.place_order(tracker.cfg.name, entry_side)
+                                result = {"status": "SKIPPED"}
                                 log.info(f"[{tracker.cfg.name}] WEBULL ENTRY: {entry_side} → {result['status']}")
 
                     # Heartbeat
